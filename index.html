@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cata Moedas — Jogo para ficar com mais tédio.</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#f59e0b;--muted:#94a3b8}
+    *{box-sizing:border-box;font-family:Inter, system-ui, sans-serif}
+    html,body{height:100%;margin:0;background:linear-gradient(180deg,var(--bg),#071223);color:#e6eef8}
+    .wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px}
+    .card{width:980px;max-width:100%;background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border-radius:14px;padding:18px;box-shadow:0 8px 30px rgba(2,6,23,0.6);display:grid;grid-template-columns:1fr 320px;gap:16px}
+    .game-area{background:linear-gradient(180deg,#061424 0%, #082233 60%);border-radius:10px;overflow:hidden;position:relative;padding:0}
+    canvas{display:block;width:100%;height:600px;background:transparent}
+
+    .sidebar{padding:12px}
+    h1{font-size:20px;margin:6px 0 14px}
+    .meta{display:flex;gap:10px;flex-wrap:wrap}
+    .stat{background:rgba(255,255,255,0.03);padding:10px;border-radius:8px;min-width:120px}
+    .controls{margin-top:12px;display:flex;gap:8px}
+    button{cursor:pointer;border:0;padding:10px 12px;border-radius:10px;background:linear-gradient(180deg,var(--accent),#d97706);color:#081225;font-weight:700}
+    button.secondary{background:transparent;color:var(--muted);border:1px solid rgba(255,255,255,0.04)}
+    .small{font-size:13px;color:var(--muted)}
+    .footer{margin-top:12px;font-size:13px;color:var(--muted)}
+    .credits{font-size:12px;color:#9fb0c8;margin-top:8px}
+
+    @media (max-width:900px){.card{grid-template-columns:1fr;}.sidebar{order:2}.game-area{order:1}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="game-area">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        <!-- overlay messages -->
+        <div id="overlay" style="position:absolute;left:0;top:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;pointer-events:none">
+          <div id="message" style="background:rgba(2,6,23,0.6);padding:20px;border-radius:10px;backdrop-filter:blur(4px);text-align:center;display:none">
+            <h2 id="msg-title" style="margin:0;font-size:22px"></h2>
+            <p id="msg-sub" style="margin:6px 0 0;color:#bcd3ea"></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar">
+        <h1>Cata Moedas</h1>
+        <div class="meta">
+          <div class="stat">
+            <div class="small">Pontuação</div>
+            <div id="score" style="font-size:26px;font-weight:800">0</div>
+          </div>
+          <div class="stat">
+            <div class="small">Tempo restante</div>
+            <div id="time" style="font-size:26px;font-weight:800">60</div>
+          </div>
+          <div class="stat">
+            <div class="small">Diâmetro das moedas</div>
+            <div id="size" style="font-size:26px;font-weight:800">28</div>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button id="startBtn">Começar</button>
+          <button id="pauseBtn" class="secondary">Pausar</button>
+          <button id="resetBtn" class="secondary">Recomeçar</button>
+        </div>
+
+        <div class="small" style="margin-top:12px">Use as setas ← → ou arraste na tela (toque para mobile). Pegue o máximo de moedas antes que o tempo acabe. A cada 10 pontos, a velocidade aumenta.</div>
+
+        <div class="credits">Feito para ficar com mais tédio!</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Catch the Coins — Por israel
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const timeEl = document.getElementById('time');
+    const sizeEl = document.getElementById('size');
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const messageBox = document.getElementById('message');
+    const msgTitle = document.getElementById('msg-title');
+    const msgSub = document.getElementById('msg-sub');
+
+    let W = canvas.width = canvas.clientWidth;
+    let H = canvas.height = canvas.clientHeight;
+
+    // game state
+    let player = {x: W/2, y: H - 48, w: 120, h: 24, speed: 8};
+    let coins = [];
+    let particles = [];
+    let score = 0;
+    let timeLeft = 60; // segundos
+    let running = false;
+    let paused = false;
+    let spawnTimer = 0;
+    let spawnInterval = 60; // frames
+    let gravity = 2;
+    let frame = 0;
+
+    function resetGame(){
+      coins = [];
+      particles = [];
+      score = 0;
+      timeLeft = 60;
+      spawnInterval = 60;
+      gravity = 2;
+      running = false;
+      paused = false;
+      updateHUD();
+      showMessage('Pronto?', 'Clique em Começar para jogar');
+    }
+
+    function startGame(){
+      if(running && !paused) return;
+      running = true; paused = false;
+      hideMessage();
+      lastTick = performance.now();
+      loop();
+    }
+
+    function pauseGame(){
+      if(!running) return;
+      paused = !paused;
+      pauseBtn.textContent = paused ? 'Continuar' : 'Pausar';
+      if(paused) showMessage('Pausado', 'Pressione Continuar para seguir'); else hideMessage();
+    }
+
+    function showMessage(title, sub){
+      msgTitle.textContent = title;
+      msgSub.textContent = sub || '';
+      messageBox.style.display = 'block';
+    }
+    function hideMessage(){ messageBox.style.display = 'none'; }
+
+    // spawn coin
+    function spawnCoin(){
+      const size = 20 + Math.floor(Math.random()*18);
+      const x = 20 + Math.random()*(W-40);
+      const coin = {x, y: -size, r:size/2, vy: 1 + Math.random()*1.5, wobble: Math.random()*0.04, type:'coin'};
+      coins.push(coin);
+    }
+
+    function updateHUD(){
+      scoreEl.textContent = score;
+      timeEl.textContent = Math.max(0, Math.ceil(timeLeft));
+      sizeEl.textContent = Math.round((coins[0]&&coins[0].r*2) || 28);
+    }
+
+    function drawRoundedRect(x,y,w,h,r){
+      ctx.beginPath();
+      ctx.moveTo(x+r,y);
+      ctx.arcTo(x+w,y,x+w,y+h,r);
+      ctx.arcTo(x+w,y+h,x,y+h,r);
+      ctx.arcTo(x,y+h,x,y,r);
+      ctx.arcTo(x,y,x+w,y,r);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function draw(){
+      // background
+      ctx.clearRect(0,0,W,H);
+      // subtle starfield
+      for(let i=0;i<40;i++){
+        ctx.fillStyle = 'rgba(255,255,255,'+ (0.02 + (i%3)/50) +')';
+        const sx = (i*73 + frame*0.02) % W;
+        const sy = (i*37 + frame*0.1) % H;
+        ctx.fillRect(sx, sy, 1,1);
+      }
+
+      // draw coins
+      coins.forEach(c=>{
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(Math.sin(frame*c.wobble)*0.6);
+        // coin body
+        ctx.fillStyle = '#f5d76e';
+        ctx.beginPath();
+        ctx.arc(0,0,c.r,0,Math.PI*2);
+        ctx.fill();
+        // inner shine
+        ctx.fillStyle = 'rgba(255,255,255,0.25)';
+        ctx.beginPath();
+        ctx.ellipse(-c.r*0.3,-c.r*0.3,c.r*0.45,c.r*0.25,0,0,Math.PI*2);
+        ctx.fill();
+        // rim
+        ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      // draw player (basket)
+      ctx.fillStyle = '#0ea5a2';
+      drawRoundedRect(player.x - player.w/2, player.y - player.h/2, player.w, player.h, 8);
+      // mesh/stripe
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(player.x - player.w/2 + 8, player.y - player.h/2 + 4, player.w - 16, 4);
+
+      // particles
+      particles.forEach(p=>{
+        ctx.globalAlpha = Math.max(0, p.life/ p.maxLife);
+        ctx.beginPath(); ctx.arc(p.x,p.y,p.s,0,Math.PI*2); ctx.fillStyle = p.col; ctx.fill();
+        ctx.globalAlpha = 1;
+      });
+
+    }
+
+    function update(dt){
+      if(!running || paused) return;
+      frame++;
+      spawnTimer++;
+      if(spawnTimer >= spawnInterval){ spawnTimer = 0; spawnCoin(); }
+
+      // update coins
+      for(let i=coins.length-1;i>=0;i--){
+        const c = coins[i];
+        c.vy += gravity*0.01; // weak acceleration
+        c.y += c.vy + Math.sin(frame*c.wobble)*0.6;
+
+        // off bottom -> remove
+        if(c.y - c.r > H){ coins.splice(i,1); continue; }
+
+        // collision with player (simple AABB vs circle)
+        const px = player.x - player.w/2;
+        const py = player.y - player.h/2;
+        const closestX = Math.max(px, Math.min(c.x, px + player.w));
+        const closestY = Math.max(py, Math.min(c.y, py + player.h));
+        const dx = c.x - closestX;
+        const dy = c.y - closestY;
+        if(dx*dx + dy*dy < c.r*c.r){
+          // caught!
+          score += 1;
+          createBurst(c.x,c.y);
+          coins.splice(i,1);
+          // difficulty scaling
+          if(score % 10 === 0){ gravity += 0.4; spawnInterval = Math.max(20, spawnInterval - 6); }
+        }
+      }
+
+      // particles
+      for(let i=particles.length-1;i>=0;i--){
+        const p = particles[i];
+        p.x += p.vx; p.y += p.vy; p.life -= dt*0.001*60;
+        if(p.life <= 0) particles.splice(i,1);
+      }
+
+      // time countdown
+      timeLeft -= dt/1000;
+      if(timeLeft <= 0){ timeLeft = 0; running = false; showMessage('Fim de jogo', 'Sua pontuação: '+score); }
+
+      updateHUD();
+    }
+
+    function createBurst(x,y){
+      for(let i=0;i<12;i++){
+        const a = Math.random()*Math.PI*2;
+        const s = 2 + Math.random()*4;
+        particles.push({x,y,vx:Math.cos(a)* (1+Math.random()*3), vy:Math.sin(a)*(1+Math.random()*3)-1, s, col:'rgba(245,215,110,0.9)', life:30 + Math.random()*40, maxLife:60});
+      }
+    }
+
+    // main loop
+    let lastTick = performance.now();
+    function loop(now){
+      const dt = now - lastTick;
+      lastTick = now;
+      update(dt);
+      draw();
+      if(running && !paused) requestAnimationFrame(loop);
+    }
+
+    // input
+    let left=false,right=false;
+    window.addEventListener('keydown', e=>{ if(e.key==='ArrowLeft') left=true; if(e.key==='ArrowRight') right=true; });
+    window.addEventListener('keyup', e=>{ if(e.key==='ArrowLeft') left=false; if(e.key==='ArrowRight') right=false; });
+
+    // update player position from keys & mouse/touch
+    function refreshPlayer(){
+      if(left) player.x -= player.speed;
+      if(right) player.x += player.speed;
+      // clamp
+      player.x = Math.max(player.w/2, Math.min(W-player.w/2, player.x));
+      requestAnimationFrame(refreshPlayer);
+    }
+    refreshPlayer();
+
+    // mouse move to control
+    canvas.addEventListener('mousemove', e=>{
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      player.x = mx;
+    });
+    // touch
+    canvas.addEventListener('touchmove', e=>{ e.preventDefault(); const rect = canvas.getBoundingClientRect(); const t = e.touches[0]; player.x = t.clientX - rect.left; }, {passive:false});
+
+    // resize handling
+    window.addEventListener('resize', ()=>{
+      W = canvas.width = canvas.clientWidth;
+      H = canvas.height = canvas.clientHeight;
+    });
+
+    // UI buttons
+    startBtn.addEventListener('click', ()=>{ startGame(); });
+    pauseBtn.addEventListener('click', ()=>{ pauseGame(); });
+    resetBtn.addEventListener('click', ()=>{ resetGame(); });
+
+    // small loop to update player with keys and keep canvas animated even when not running (visual)
+    setInterval(()=>{
+      if(!paused){ if(left) player.x -= player.speed; if(right) player.x += player.speed; player.x = Math.max(player.w/2, Math.min(W-player.w/2, player.x)); }
+    }, 1000/60);
+
+    // start with ready state
+    resetGame();
+  </script>
+</body>
+</html>
